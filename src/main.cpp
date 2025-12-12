@@ -152,19 +152,19 @@ const float32_t PLL_DELTAW_SYNC_TOLERANCE = 0.5*PLL_DELTAW_BOUND;// deviation to
 // PLL PI feedback filter and parameters
 const float32_t RISE_TIME_PLL = 3.0F / GRID_FREQ0; // desired PLL rise time (s): 3 periods
 const float32_t WN_PLL = 3.0F / RISE_TIME_PLL; // desired PLL 2nd order natural frequency (rad/s)
-const float32_t XSI_PLL = 0.7F; // desired damping factor
-const float32_t KP_PLL = 2 * WN_PLL * XSI_PLL / GRID_VPK; // Proportional feedback gain
-const float32_t KI_PLL = (WN_PLL * WN_PLL) / GRID_VPK; // Integral feedback gain
-const float32_t TI_PLL = KP_PLL / KI_PLL; // Integral feedback time constant (s)
+const float32_t XI_PLL = 0.7F; // desired damping factor
+const float32_t KP_PLL = 2 * XI_PLL * WN_PLL / GRID_VPK; // Proportional feedback gain
+const float32_t TI_PLL = 2 * XI_PLL / WN_PLL; // Integral feedback time constant (s)
 static Pid pi_pll; // PI feedback filter of the PLL
 
 /* --- Scope, to record over time the value of selected variables --- */
 
 // Scope variables and parameters
-const uint16_t SCOPE_LENGTH = 200; // number of instants to record
+const uint16_t SCOPE_LENGTH = 250; // number of instants to record
 const uint32_t SCOPE_CHANNELS = 15; // number of variables to record (needs to be coherent with setup_scope!)
-const uint32_t SCOPE_DECIMATION = 2; // acquisition rate decimation, with respect to control task period
-const float32_t SCOPE_PRETRIG = 5.0/40.0; // record 12.5% samples before trigger (5 ms)
+const uint32_t SCOPE_DECIMATION = 6; // acquisition rate decimation, with respect to control task period. 2: 50 ms, 4: 100 ms, 6: 150 ms, 8: 200ms
+const float32_t SCOPE_DURATION_MS = 1000*T_control*SCOPE_LENGTH*SCOPE_DECIMATION; // Scope acquisition duration in ms, for information purpose
+const float32_t SCOPE_PRETRIG = 5.0/SCOPE_DURATION_MS; // record 5 ms before trigger
 
 Scope scope(SCOPE_LENGTH, SCOPE_CHANNELS, T_control*SCOPE_DECIMATION);
 static bool dump_scope_req; // request dump of scope data
@@ -173,7 +173,7 @@ static bool dump_scope_req; // request dump of scope data
 
 /* Scope triggering function: return true to start acquisition */
 bool scope_trigger() {
-	return pll_on;
+	return pll_on; // trigger on PLL activation
 }
 
 /* Scope channels and trigger configuration
@@ -569,6 +569,7 @@ inline bool monitor_power() {
 /* Clear power and PLL error flags */
 void clear_error_flags() {
 	over_current_flag = false;
+	over_current_counter = 0;
 	V_dc_low_flag = false;
 	pll_unsync_flag = false;
 }
