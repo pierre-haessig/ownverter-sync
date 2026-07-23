@@ -141,7 +141,7 @@ const float32_t PLL_DELTAW_BOUND = 0.2 * GRID_W0; // +/- bound on PLL frequency 
 static bool pll_synced; // PLL sync status
 static bool pll_phase_ok; // phase error low enough
 static bool pll_freq_ok; // frequency deviation around nominal low enough
-static bool pll_ok; // all PLL deviations low enoug
+static bool pll_ok; // all PLL deviations low enough
 static bool pll_unsync_flag; // memory flag for PLL unsync event
 static uint32_t pll_sync_counter; // PLL sync and unsync delay counter
 const uint32_t  PLL_SYNC_COUNTER_TARGET = 10e-3/T_control; // 10 ms sync acceptance delay
