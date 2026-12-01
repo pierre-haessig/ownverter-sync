@@ -247,23 +247,19 @@ void setup_PLL() {
 	pi_pll.reset(0.0); // init frequency w=w0
 }
 
-/* Update PLL state and frequency
-
-🏗️ TO BE CHANGED;
-
-*/
+/* Update PLL state and frequency */
 inline void run_grid_PLL() {
 	if (pll_on) {
 		// PLL frequency update
-		float32_t grid_deltaw = 0.0; // 🏗️ FREQUENCY DEVIATION DYNAMICS FORMULA TO BE IMPLEMENTED
-		grid_w = 0.0 + grid_deltaw; // 🏗️ FREQUENCY FORMULA TO BE CHANGED
+		float32_t grid_deltaw = pi_pll.calculateWithReturn(Vg_dq.q, 0.0); // with ref=+Vq and mes=0, we get error=+Vq
+		grid_w = GRID_W0 + grid_deltaw; // feedforward of nominal frequency
 
 	} else { // PLL OFF: grid_w stays constant at w0
 		grid_w = GRID_W0;
 		pi_pll.reset(0.0);
 	}
 	// update angle (always, no matter PLL ON/OFF status)
-	grid_angle = 0.0; // 🏗️ ANGLE DYNAMICS FORMULA TO BE IMPLEMENTED
+	grid_angle = ot_modulo_2pi(grid_angle + grid_w*T_control); // angle dynamics
 	// convert rad/s → Hz frequency output
 	grid_freq = grid_w/(2*PI);
 }
@@ -590,21 +586,17 @@ void clear_error_flags() {
 
 /* Compute inverter voltage.
 
-🏗️ TO BE CHANGED
-
 In this open loop version, it is juste equal Vd set point.
 In close loop current control version, it will depend on the current set point and measurement */
 void compute_inverter_voltages(float32_t grid_angle) {
 	Vi_dq.d = Vi_ref;
 	Vi_dq.q = 0.0F;
 	// Transform back to abc
-	// Vi_abc = ...; // 🏗️ dq → abc CONVERSION TO BE IMPLEMENTED
+	Vi_abc = Transform::to_threephase(Vi_dq, grid_angle);
 }
 
 /* Convert inverter phase to neutral voltage V_inverter of one phase to a duty cycle,
 by compensating the effect of V_dc.
-
-🏗️ TO BE CHANGED
 
 Leg voltage in the [-Vdc/2, +Vdc/2] interval should be mapped to [0,1],
 meaning that a duty cycle *offset* should be added
@@ -623,7 +615,8 @@ inline float32_t voltage_to_duty(float32_t V_inverter, float32_t V_dc)
 		inv_V_dc = 1.0F / V_DC_MIN; // avoid 1/Vdc becoming too large
 	}
 
-	duty_raw = 0.0; // 🏗️ Voltage → duty FORMULA TO BE IMPLEMENTED
+	const float32_t duty_offset = 0.50F;
+	duty_raw = V_inverter * inv_V_dc + duty_offset;
 
 	// Saturation of duty cycle to [0,1]
 	if (duty_raw > 1.0F) {
