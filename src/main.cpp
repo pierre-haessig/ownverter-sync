@@ -91,8 +91,6 @@ static three_phase_t duty_abc;
 // Vdc lowpass filter
 static LowPassFirstOrderFilter vdc_filter = controlLibFactory.lowpassfilter(T_control, 5.0e-3F);
 static float32_t V_dc_filt; // DC bus voltage, lowpass filtered (V)
-static float32_t inv_V_dc_filt; // 1/Vdc, with a 1/V_DC_MIN bound
-
 
 float32_t Vi_ref = 0.0;// Inverter d-voltage reference (V)
 const float32_t VI_STEP = 1.0; // Inverter voltage step (V)
@@ -139,14 +137,12 @@ const float32_t PLL_DELTAW_BOUND = 0.2 * GRID_W0; // +/- bound on PLL frequency 
 
 // PLL monitoring
 static bool pll_synced; // PLL sync status
-static bool pll_phase_ok; // phase error low enough
-static bool pll_freq_ok; // frequency deviation around nominal low enough
-static bool pll_ok; // all PLL deviations low enough
 static bool pll_unsync_flag; // memory flag for PLL unsync event
 static uint32_t pll_sync_counter; // PLL sync and unsync delay counter
 const uint32_t  PLL_SYNC_COUNTER_TARGET = 10e-3/T_control; // 10 ms sync acceptance delay
 const uint32_t  PLL_UNSYNC_COUNTER_TARGET = 1e-3/T_control; // 1 ms unsync delay
 const float32_t PLL_VQ_SYNC_TOLERANCE = 0.5*GRID_VPK; // Vgrid_Q  voltage tolerance (large due to clipped voltages) (V)
+const float32_t PLL_VD_SYNC_TOLERANCE = 0.7*GRID_VPK; // Vgrid_D  voltage tolerance (to avoid synchronize to no voltage) (V)
 const float32_t PLL_DELTAW_SYNC_TOLERANCE = 0.5*PLL_DELTAW_BOUND;// deviation tolerance from w0, rad/s
 
 // PLL PI feedback filter and parameters
@@ -253,25 +249,43 @@ void setup_PLL() {
 
 /* Update PLL state and frequency
 
-TO BE CHANGED;
+🏗️ TO BE CHANGED;
 
 */
 inline void run_grid_PLL() {
 	if (pll_on) {
 		// PLL frequency update
-		float32_t grid_deltaw = 0.0; // FREQUENCY DEVIATION DYNAMICS FORMULA TO BE IMPLEMENTED
-		grid_w = 0.0 + grid_deltaw; // FREQUENCY FORMULA TO BE CHANGED
-		// PLL status monitor
-		pll_phase_ok = Vg_dq.q < PLL_VQ_SYNC_TOLERANCE && Vg_dq.q > -PLL_VQ_SYNC_TOLERANCE; // instantaneous PLL phase error below tolerance
-		pll_freq_ok = grid_deltaw < PLL_DELTAW_SYNC_TOLERANCE && grid_deltaw > -PLL_DELTAW_SYNC_TOLERANCE;
-		pll_ok = pll_phase_ok && pll_freq_ok;
+		float32_t grid_deltaw = 0.0; // 🏗️ FREQUENCY DEVIATION DYNAMICS FORMULA TO BE IMPLEMENTED
+		grid_w = 0.0 + grid_deltaw; // 🏗️ FREQUENCY FORMULA TO BE CHANGED
+
+	} else { // PLL OFF: grid_w stays constant at w0
+		grid_w = GRID_W0;
+		pi_pll.reset(0.0);
+	}
+	// update angle (always, no matter PLL ON/OFF status)
+	grid_angle = 0.0; // 🏗️ ANGLE DYNAMICS FORMULA TO BE IMPLEMENTED
+	// convert rad/s → Hz frequency output
+	grid_freq = grid_w/(2*PI);
+}
+
+/* Monitor whether PLL is synchronized (true) or not (false) → pll_synced
+
+State variables: pll_synced, pll_sync_counter
+*/
+inline void monitor_PLL() {
+	if (pll_on) {
+		bool pll_phase_ok = Vg_dq.q < PLL_VQ_SYNC_TOLERANCE && Vg_dq.q > -PLL_VQ_SYNC_TOLERANCE; // PLL phase error below tolerance
+		bool pll_Vd_ok = Vg_dq.d > PLL_VD_SYNC_TOLERANCE; // Vg.d above tolerance (d axis aligned well enough && grid voltage measurement OK)
+		float32_t grid_deltaw = grid_w - GRID_W0; // frequency deviation from nominal
+		bool pll_freq_ok = grid_deltaw < PLL_DELTAW_SYNC_TOLERANCE && grid_deltaw > -PLL_DELTAW_SYNC_TOLERANCE; // frequency deviation low enough
+		bool pll_ok = pll_phase_ok && pll_Vd_ok && pll_freq_ok;  // all PLL deviations low enough
 
 		if (!pll_synced) { // UNSYNCED PLL state
 			if (pll_ok) {
 				pll_sync_counter += 1; // accumulate successive phase_ok
 			}
-			else { // phase || freq not ok
-				pll_sync_counter = 0; // reset counter
+			else { // !pll_ok (at least one condition not ok)
+				pll_sync_counter = 0; // reset sync counter
 			}
 			// PLL sync state update
 			if (pll_sync_counter >= PLL_SYNC_COUNTER_TARGET) {
@@ -282,8 +296,8 @@ inline void run_grid_PLL() {
 			if (!pll_ok) {
 				pll_sync_counter += 1; // accumulate successive !pll_ok
 			}
-			else { // phase && freq ok
-				pll_sync_counter = 0; // reset counter
+			else { // pll_ok
+				pll_sync_counter = 0; // reset unsync counter
 			}
 			// PLL sync state update
 			if (pll_sync_counter >= PLL_UNSYNC_COUNTER_TARGET) {
@@ -292,17 +306,10 @@ inline void run_grid_PLL() {
 				pll_sync_counter = 0; // reset counter
 			}
 		}
-	} // PLL OFF: grid_w stays constant at w0
-	else {
-		grid_w = GRID_W0;
+	} else { // PLL OFF: → always not synced
 		pll_sync_counter = 0;
 		pll_synced = false;
-		pi_pll.reset(0.0);
 	}
-	// update angle (always, no matter PLL ON/OFF status)
-	grid_angle = 0.0; // ANGLE DYNAMICS FORMULA TO BE IMPLEMENTED
-	// Hz frequency output
-	grid_freq = grid_w/(2*PI);
 }
 
 /* -------------- SETUP FUNCTION -------------------------------*/
@@ -544,6 +551,8 @@ inline bool over_current_monitor() {
 	    I_dc > DC_CURRENT_LIMIT; // instantaneous overcurrent
 	if (over_current_inst) {
 		over_current_counter++;
+	} else { // no over current
+		over_current_counter = 0; // reset counter
 	}
 	if (over_current_counter >= OVER_CURRENT_COUNTER_LIM) {
 		return true;
@@ -565,6 +574,8 @@ inline bool monitor_power() {
 	// Memorize Vdc low error flag
 	if (V_dc_low) {V_dc_low_flag = true;}
 
+	monitor_PLL(); // updates pll_synced state
+
 	// return power_ok signal, including PLL status
 	//return  !V_dc_low && pll_synced && !over_current;
 	return  !V_dc_low && !over_current; // PLL sync requirement removed from power_ok
@@ -573,14 +584,13 @@ inline bool monitor_power() {
 /* Clear power and PLL error flags */
 void clear_error_flags() {
 	over_current_flag = false;
-	over_current_counter = 0;
 	V_dc_low_flag = false;
 	pll_unsync_flag = false;
 }
 
 /* Compute inverter voltage.
 
-TO BE CHANGED
+🏗️ TO BE CHANGED
 
 In this open loop version, it is juste equal Vd set point.
 In close loop current control version, it will depend on the current set point and measurement */
@@ -588,20 +598,34 @@ void compute_inverter_voltages(float32_t grid_angle) {
 	Vi_dq.d = Vi_ref;
 	Vi_dq.q = 0.0F;
 	// Transform back to abc
-	// Vi_abc = ...; // CONVERSION TO BE IMPLEMENTED
+	// Vi_abc = ...; // 🏗️ dq → abc CONVERSION TO BE IMPLEMENTED
 }
 
-/* Convert inverter leg voltage to duty cycle, including saturation
+/* Convert inverter phase to neutral voltage V_inverter of one phase to a duty cycle,
+by compensating the effect of V_dc.
 
-TO BE CHANGED
+🏗️ TO BE CHANGED
 
-Leg voltage in the [-Vdc/2, +Vdc/2] interval is mapped to [0,1],
-meaning that the duty cycle offset is added automatically.
+Leg voltage in the [-Vdc/2, +Vdc/2] interval should be mapped to [0,1],
+meaning that a duty cycle *offset* should be added
+and that a saturation is needed for out of bound voltage inputs
 */
-inline float32_t voltage_to_duty(float32_t Vleg, float32_t inverse_Vhigh)
+inline float32_t voltage_to_duty(float32_t V_inverter, float32_t V_dc)
 {
-	static float32_t duty_raw;
-	duty_raw = 0.0; // FORMULA TO BE CHANGED
+	float32_t duty_raw; // raw duty cycle, before saturation
+	float32_t inv_V_dc; // 1/Vdc
+
+	// Invert Vdc, with a maximal bound if Vdc is too low
+	if (V_dc_filt > V_DC_MIN ) {
+		inv_V_dc = 1.0F / V_dc;
+	}
+	else {
+		inv_V_dc = 1.0F / V_DC_MIN; // avoid 1/Vdc becoming too large
+	}
+
+	duty_raw = 0.0; // 🏗️ Voltage → duty FORMULA TO BE IMPLEMENTED
+
+	// Saturation of duty cycle to [0,1]
 	if (duty_raw > 1.0F) {
 		return 1.0F;
 	}
@@ -616,17 +640,9 @@ inline float32_t voltage_to_duty(float32_t Vleg, float32_t inverse_Vhigh)
 /* Compute duty_abc from Vi_abc and V_high_filtered */
 inline void compute_duties()
 {
-	// Invert Vdc with a bound
-	if (V_dc_filt > V_DC_MIN ) {
-		inv_V_dc_filt = 1.0F / V_dc_filt;
-	}
-	else {
-		inv_V_dc_filt = 1.0F / V_dc_filt;
-	}
-
-	duty_abc.a = voltage_to_duty(Vi_abc.a, inv_V_dc_filt);
-	duty_abc.b = voltage_to_duty(Vi_abc.b, inv_V_dc_filt);
-	duty_abc.c = voltage_to_duty(Vi_abc.c, inv_V_dc_filt);
+	duty_abc.a = voltage_to_duty(Vi_abc.a, V_dc_filt);
+	duty_abc.b = voltage_to_duty(Vi_abc.b, V_dc_filt);
+	duty_abc.c = voltage_to_duty(Vi_abc.c, V_dc_filt);
 }
 
 /* Apply legs duty cycles to the PWM generators */
